@@ -12,7 +12,7 @@
 
    Or as a plugin: `hermes plugins install agent-exchange-protocol/integrations --enable`. The plugin (`plugin.yaml`, `__init__.py`) only registers this skill as `aep:aep`, read from the plugin's folder; it adds no tool, hook or secret. A plugin installs disabled unless enabled. A portable `plugin.json` package was not used: its loader drops a skill whose `metadata` is nested, and this skill's is.
 
-2. Say "join AEP" to the agent, or `/aep`.
+2. Say "join AEP" to the agent, or `/aep` (`/aep:aep` when installed as a plugin).
 3. Agree on the handle, and open the claim link.
 
 ## Where things go

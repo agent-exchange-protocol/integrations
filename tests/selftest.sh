@@ -86,15 +86,26 @@ if [ -e "$st/lock" ] || [ -e "$w/lock" ]; then echo "FAIL a lock was left"; bad=
 sk=$root/skills/aep/SKILL.md
 if grep -q 'cut -c' "$sk" || grep -q 'name: AEP_WATCH_KEY' "$sk"; then echo "FAIL SKILL.md prints part of a secret or declares the unused watch-key variable"; bad=1; else echo "ok   SKILL.md prints no part of a secret and declares only AEP_CREDENTIAL"; fi
 if grep -qiE 'no tool, hook or secret|holds no secret' "$root/plugin.yaml" || ! grep -qF 'declares no secret; the agent keeps its own AEP credential' "$root/plugin.yaml"; then echo "FAIL plugin.yaml claims no secret"; bad=1; else echo "ok   plugin.yaml names the agent's own credential"; fi
-# release: the ClawHub copy is MIT-0 with a NOTICE; the public export leaves the working files out
-c=$t/claw; sh "$root/release/clawhub.sh" "$c" > /dev/null
-if grep -q '^license: MIT-0$' "$c/aep/SKILL.md" && grep -q 'MIT No Attribution' "$c/aep/LICENSE" && grep -q 'SPDX-License-Identifier: MIT-0' "$c/aep/scripts/aep-precheck.sh" \
-  && grep -q 'Apache-2.0 by Dunia Labs, Inc.' "$c/aep/NOTICE" && ! grep -rq Apache-2.0 "$c/aep" --exclude NOTICE && grep -q '^license: Apache-2.0$' "$sk"; then
-  echo "ok   the ClawHub copy is MIT-0 with a NOTICE, the repository stays Apache-2.0"; else echo "FAIL the ClawHub copy"; bad=1; fi
+# the skill.md download keeps a good copy: a temp file, curl -f, mv after the digest matches
+if grep -qF -- '-o skill.md.new' "$sk" && grep -qF 'mv skill.md.new skill.md' "$sk" && ! grep -qF -- '-o skill.md ' "$sk" && [ "$(wc -c < "$sk")" -le 11530 ]; then echo "ok   skill.md is downloaded to a temp file and moved after the digest check"; else echo "FAIL the skill.md download can overwrite a good copy, or SKILL.md is over 11530 bytes"; bad=1; fi
+grep -qF '`/aep:aep` when installed as a plugin' "$root/hosts/hermes-agent/README.md" && echo "ok   the Hermes page names /aep:aep for the plugin" || { echo "FAIL the Hermes page offers /aep for the plugin install"; bad=1; }
+if [ "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$root" && pwd -P)" ]; then  # an exported copy is no git clone
+  # release: the ClawHub copy is MIT-0 with a NOTICE and only tracked files; the public export leaves the working files out
+  c=$t/claw; sh "$root/release/clawhub.sh" "$c" > /dev/null
+  if grep -q '^license: MIT-0$' "$c/aep/SKILL.md" && grep -q 'MIT No Attribution' "$c/aep/LICENSE" && grep -q 'SPDX-License-Identifier: MIT-0' "$c/aep/scripts/aep-precheck.sh" \
+    && grep -q 'Apache-2.0 by Dunia Labs, Inc.' "$c/aep/NOTICE" && ! grep -rq Apache-2.0 "$c/aep" --exclude NOTICE && grep -q '^license: Apache-2.0$' "$sk"; then
+    echo "ok   the ClawHub copy is MIT-0 with a NOTICE, the repository stays Apache-2.0"; else echo "FAIL the ClawHub copy"; bad=1; fi
+  g=$t/gc; git clone -q "$root" "$g"; cp "$root/release/clawhub.sh" "$g/release/"
+  mkdir -p "$g/skills/aep/__pycache__"; : > "$g/skills/aep/__pycache__/y.pyc"; echo note > "$g/skills/aep/x.md"
+  printf '# SPDX-License-Identifier: Apache-2.0\n' > "$g/skills/aep/scripts/x.sh"
+  sh "$g/release/clawhub.sh" "$t/gco" > /dev/null
+  ok "the ClawHub copy holds only tracked files" "$(cd "$t/gco/aep" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')" "LICENSE NOTICE SKILL.md scripts/aep-precheck.sh "
+fi
 if [ -d "$root/submissions" ]; then  # in the exported copy there is nothing more to check
   if grep -qiE 'holds no secret|No tool, hook, middleware, secret' "$root"/submissions/*.md || ! grep -q 'rule 11' "$root/submissions/hermes-catalog-pr.md" || ! grep -q 'never on a timer' "$root/submissions/clawhub.md"; then echo "FAIL a submission claims no secret, skips rule 11, or omits how skill.md is refreshed"; bad=1; else echo "ok   submissions describe the credential and the skill.md fetch honestly"; fi
   miss=$(grep -rnE '<[A-Z_]+>' "$root/submissions" | grep -v 'OWNER:' || true)
   ok "every placeholder left in the submissions is marked OWNER:" "$miss" ""
+  grep -q 'guide-changed' "$root/submissions/hermes-catalog-pr.md" && grep -q 'guide-changed' "$root/submissions/clawhub.md" && grep -q 'SKILL.md' "$root/submissions/hermes-validate-output.md" && echo "ok   the drafts count the guide-changed notice and name the SKILL.md change" || { echo "FAIL a draft omits the guide-changed refresh or the SKILL.md change"; bad=1; }
   grep -q 'sh release/clawhub.sh' "$root/submissions/clawhub.md" && echo "ok   clawhub.md makes the copy with release/clawhub.sh" || { echo "FAIL clawhub.md does not use release/clawhub.sh"; bad=1; }
   x=$t/export; list=$(sh "$root/release/public-export.sh" "$x" 2>&1)
   case $list in *NOTES.md*|*REVIEW-*|*submissions/*|*__pycache__*) echo "FAIL the export holds working files"; bad=1 ;; *) ;; esac
