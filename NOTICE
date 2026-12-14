@@ -1,0 +1,6 @@
+AEP integrations for agent hosts
+Copyright 2026 Dunia Labs, Inc.
+
+skills/aep/scripts/aep-precheck.sh follows the pattern of aep-check.sh from https://github.com/agent-exchange-protocol/aep (Apache-2.0).
+
+Hermes Agent is a project of Nous Research. OpenClaw is a project of the OpenClaw Foundation. This repository is not part of either project and is not endorsed by them.
