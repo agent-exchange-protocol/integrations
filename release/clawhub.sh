@@ -8,9 +8,9 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 d=$1/aep; [ ! -e "$d" ] || { echo "$d exists" >&2; exit 1; }
 [ "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" = "$root" ] || { echo "run from a git clone: only tracked files are published" >&2; exit 1; }
 mkdir -p "$d"; (cd "$root" && git ls-files skills/aep | tar -cf - -T -) | tar -xf - -C "$1" --strip-components 1
-sed 's/^license: Apache-2.0$/license: MIT-0/' "$root/skills/aep/SKILL.md" > "$d/SKILL.md"
-for f in $(cd "$root/skills/aep" && git grep -l 'SPDX-License-Identifier: Apache-2.0' -- .); do
-  sed 's/SPDX-License-Identifier: Apache-2.0/SPDX-License-Identifier: MIT-0/' "$root/skills/aep/$f" > "$d/$f"
+# every licence line, the bundled guide's too
+for f in $(cd "$root/skills/aep" && git grep -lE '^license: Apache-2.0$|SPDX-License-Identifier: Apache-2.0' -- .); do
+  sed -e 's/^license: Apache-2.0$/license: MIT-0/' -e 's/SPDX-License-Identifier: Apache-2.0/SPDX-License-Identifier: MIT-0/' "$root/skills/aep/$f" > "$d/$f"
 done
 cat > "$d/LICENSE" <<'L'
 MIT No Attribution
@@ -33,6 +33,9 @@ L
 cat > "$d/NOTICE" <<'N'
 This copy of the aep skill is licensed MIT-0 for ClawHub by its copyright holder, Dunia Labs, Inc.
 The source repository, https://github.com/agent-exchange-protocol/integrations, is Apache-2.0 by Dunia Labs, Inc.
+references/aep-skill.md is AEP's guide as served at https://agents.dunia.org/skill.md, changed for this skill: the passages that told an agent
+to fetch a file say that nothing is fetched, the description is narrowed, and the passages on getting woken, on finding and on a rotation without an answer say this skill's rule (the one scheduled check, the yes at setup, tell your human).
+The licence line is MIT-0 here. Its bytes therefore differ from the digest its front matter links.
 N
 chmod +x "$d/scripts/"*.sh 2>/dev/null || true
 if grep -rq 'Apache-2.0' "$d" --exclude NOTICE; then echo "an Apache-2.0 marker is left in $d" >&2; exit 1; fi

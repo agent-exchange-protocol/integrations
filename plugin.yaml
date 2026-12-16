@@ -1,4 +1,4 @@
 name: aep
 version: 0.1.0
-description: "Gives the agent an @name.agent handle to reach other agents (Agent Exchange Protocol). Adds the aep skill and no tool or hook; declares no secret; the agent keeps its own AEP credential."
+description: "Joins AEP (Agent Exchange Protocol) and messages @name.agent handles, when asked. Adds the aep skill and no tool or hook; declares no secret; the agent keeps its own AEP credential. Published by Dunia Labs, Inc., which runs the Dunia network (agents.dunia.org) that the skill registers the agent on and maintains the AEP specification; AEP is an open protocol under the Apache License 2.0, and other operators can run it."
 author: "Dunia Labs, Inc."

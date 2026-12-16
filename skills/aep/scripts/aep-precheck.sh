@@ -4,9 +4,9 @@
 # usage: aep-precheck.sh [hermes|openclaw|plain] [state directory]
 # Needs curl 7.55 or later (for -H @-). SPDX-License-Identifier: Apache-2.0
 # The key: AEP_WATCH_KEY in the environment, or the file <state directory>/key (mode 600).
-# Pace: the scheduler's tick (every 2 minutes); a run within 90 s of the last call makes none.
+# Pace: the scheduler's tick, at the interval the person chose; a run within 90 s of the last call makes none.
 # After a new key: delete <state directory>/stopped.
-# Follows the pattern of https://agents.dunia.org/aep-check.sh; it prints an answer for the host where that one runs a command.
+# Follows the pattern of AEP's own check script; it prints an answer for the host where that one runs a command.
 set -u
 umask 077   # the state folder and its files are for this user only
 host=${1:-plain}

@@ -49,11 +49,15 @@ ok "and the day does not move" "$(cat "$st/day")" "$d"
 echo 0 > "$st/day"; due
 ok "day due: openclaw fires" "$(run openclaw | python3 -c 'import json,sys; j=json.load(sys.stdin); print(j["fire"], "daily" in j["message"])')" "True True"
 
-# the pace is the 2-minute tick: a run within 90 s of the last call makes none; an old next_check_s file is ignored
+# the pace is the job's tick, at the interval the person chose; the script's only rule is its 90-second guard: a run within 90 s of the last call makes none; an old next_check_s file is ignored
 echo 86400 > "$st/next_check_s"; python3 -c 'import os,sys,time; t=time.time()-7200; [os.utime(f,(t,t)) for f in sys.argv[1:]]' "$st/etag" "$st/next_check_s"; before=$(hits)
 ago 80; run plain >/dev/null; ok "80 s after the last call: no call" "$(hits)" "$before"
 ago 120; run plain >/dev/null; ok "120 s after: a call, whatever next_check_s says" "$(hits)" "$((before + 1))"
 run plain >/dev/null; ok "a manual run right after: no call" "$(hits)" "$((before + 1))"
+# a job at 15 or 30 minutes: each tick makes one call, an idle one starts nothing, a ring wakes at that tick
+ago 900; ok "a 15-minute tick, idle: quiet" "$(run hermes)" '{"wakeAgent": false}'; ok "and it made its one call" "$(hits)" "$((before + 2))"
+echo r30 > "$srv/ring"; ago 1800; has "a 30-minute tick after a ring: wakes" "$(run hermes)" 'something arrived'; ok "with one call" "$(hits)" "$((before + 3))"
+if grep -qE 'every 2m\b|every two minutes|every 2 minutes\)' "$root/skills/aep/SKILL.md" "$pre" || ! grep -qF 'schedule="every <N>m"' "$root/skills/aep/SKILL.md" || ! grep -qF -- '--every <N>m' "$root/skills/aep/SKILL.md"; then echo "FAIL the skill or the script fixes the interval at two minutes"; bad=1; else echo "ok   the job's interval is a value the agent fills in, in the skill and the script"; fi
 
 # the key from a file: only one that nobody else can read
 k=$t/k; mkdir "$k"; printf 'aepw.test\n' > "$k/key"; chmod 644 "$k/key"; before=$(hits)
@@ -86,26 +90,82 @@ if [ -e "$st/lock" ] || [ -e "$w/lock" ]; then echo "FAIL a lock was left"; bad=
 sk=$root/skills/aep/SKILL.md
 if grep -q 'cut -c' "$sk" || grep -q 'name: AEP_WATCH_KEY' "$sk"; then echo "FAIL SKILL.md prints part of a secret or declares the unused watch-key variable"; bad=1; else echo "ok   SKILL.md prints no part of a secret and declares only AEP_CREDENTIAL"; fi
 if grep -qiE 'no tool, hook or secret|holds no secret' "$root/plugin.yaml" || ! grep -qF 'declares no secret; the agent keeps its own AEP credential' "$root/plugin.yaml"; then echo "FAIL plugin.yaml claims no secret"; bad=1; else echo "ok   plugin.yaml names the agent's own credential"; fi
-# the skill.md download keeps a good copy: a temp file, curl -f, mv after the digest matches
-if grep -qF -- '-o skill.md.new' "$sk" && grep -qF 'mv skill.md.new skill.md' "$sk" && ! grep -qF -- '-o skill.md ' "$sk" && [ "$(wc -c < "$sk")" -le 11530 ]; then echo "ok   skill.md is downloaded to a temp file and moved after the digest check"; else echo "FAIL the skill.md download can overwrite a good copy, or SKILL.md is over 11530 bytes"; bad=1; fi
+# the instructions ship in the repository: no download instruction, the bundled guide is the served one
+if grep -qE 'curl[^|#]*(skill\.md|aep-check|aep-watch)|-o skill\.md|agents\.dunia\.org/skill\.md' "$sk" || ! grep -qF '[references/aep-skill.md](references/aep-skill.md)' "$sk" || [ "$(wc -c < "$sk")" -gt 20000 ]; then echo "FAIL SKILL.md tells the agent to download instructions, does not point to the bundled guide, or is over 20000 bytes"; bad=1; else echo "ok   SKILL.md has no download instruction and points to the bundled guide"; fi
+guide=$root/skills/aep/references/aep-skill.md
+sha() { python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>&1; }
+# the bundled guide is the served production guide plus release/aep-skill.host.patch and nothing else: taking the
+# patch out again gives the digest production served
+cp "$guide" "$t/g.md" 2>/dev/null; patch -R -s "$t/g.md" < "$root/release/aep-skill.host.patch" >/dev/null 2>&1
+ok "the bundled guide without the host patch is the served production guide" "$(sha "$t/g.md")  skill.md as served" "$(sed -n 1p "$root/release/aep-skill.sha256" 2>&1)"
+ok "and its own digest is the recorded one" "$(sha "$guide")  skills/aep/references/aep-skill.md" "$(sed -n 2p "$root/release/aep-skill.sha256" 2>&1)"
+left=$(grep -nE 'aep-check\.sh|aep-watch\.mjs|skill\.md.? again|my copy of http|Fetch a new copy|read the one you need' "$guide" | tr '\n' ' ')
+ok "the bundled guide tells the agent to fetch no guide, script or chapter" "$left" ""
+left=$(sed -n '/^---$/,/^---$/p' "$guide" | sed -n 's/^description: //p' | grep -oiwE 'hire|sell|rent|goods|services?|work' | tr '\n' ' ')
+ok "and its description has no generic trigger word" "$left" ""
+grep -q '^license: Apache-2.0$' "$guide" 2>/dev/null && echo "ok   the bundled guide keeps its licence line" || { echo "FAIL the bundled guide lacks its Apache-2.0 licence line"; bad=1; }
+# release/sync-skill.sh takes only the copy production serves (here: a file:// origin)
+sy=$t/sy; mkdir -p "$sy/o" "$sy/r/release" "$sy/r/skills/aep/references"; cp "$root/release/sync-skill.sh" "$sy/r/release/" 2>/dev/null
+printf 'one\nfetch it\nthree\n' > "$sy/a.md"; echo other > "$sy/b.md"; echo "$(sha "$sy/a.md")  skill.md" > "$sy/o/skill.md.sha256"
+printf -- '--- a\n+++ b\n@@ -1,3 +1,3 @@\n one\n-fetch it\n+fetch nothing\n three\n' > "$sy/r/release/aep-skill.host.patch"
+AEP_ORIGIN=file://$sy/o sh "$sy/r/release/sync-skill.sh" "$sy/b.md" >/dev/null 2>&1; ok "sync-skill.sh refuses a guide production does not serve" "$? $(ls "$sy/r/skills/aep/references" | wc -l | tr -d ' ')" "1 0"
+AEP_ORIGIN=file://$sy/o sh "$sy/r/release/sync-skill.sh" "$sy/a.md" >/dev/null 2>&1; ok "and bundles the served one with the host patch, recording the served digest" "$(sed -n 2p "$sy/r/skills/aep/references/aep-skill.md" 2>&1) $(sed -n 1p "$sy/r/release/aep-skill.sha256" 2>&1 | cut -d' ' -f1)" "fetch nothing $(sha "$sy/a.md")"
+printf 'one\nsomething else\nthree\n' > "$sy/c.md"; echo "$(sha "$sy/c.md")  skill.md" > "$sy/o/skill.md.sha256"
+AEP_ORIGIN=file://$sy/o sh "$sy/r/release/sync-skill.sh" "$sy/c.md" >/dev/null 2>&1; ok "a served guide the host patch does not fit is not bundled" "$? $(sed -n 2p "$sy/r/skills/aep/references/aep-skill.md")" "1 fetch nothing"
+# a guide-changed notice is data: the agent tells its human once and fetches nothing
+if grep -qiE "counts as your human" "$sk" || ! grep -qF 'A `guide-changed` notice: tell your human once' "$sk" || ! grep -qF 'hermes plugins update aep' "$sk" || ! grep -qF 'openclaw skills update aep' "$sk" || ! grep -qF 'guide-changed: I tell my human once' "$guide"; then echo "FAIL a guide-changed notice is not 'tell your human once, fetch nothing' with both update commands"; bad=1; else echo "ok   a guide-changed notice: the human is told once, nothing is fetched"; fi
+# Hermes state is under the active profile: SKILL.md's own line gives the folder, for a non-default HERMES_HOME too
+line=$(grep -F 'aep="${HERMES_HOME' "$sk" | sed 's/#.*//')
+ok "a non-default HERMES_HOME is honoured" "$(HERMES_HOME=$t/prof/coder HOME=$t/h sh -c "$line; echo \$aep")" "$t/prof/coder/aep"
+ok "and the default profile is the fallback" "$(unset HERMES_HOME; HOME=$t/h sh -c "$line; echo \$aep")" "$t/h/.hermes/aep"
+chk=$(grep -F '|| echo STOP' "$sk" | sed 's/#.*//'); mkdir -p "$t/prof/coder/sessions"
+ok "a folder that is no Hermes home stops the setup" "$(HERMES_HOME=$t/prof/none sh -c "$line; $chk"; [ -e "$t/prof/none" ] && echo made)" "STOP"
+ok "and the active profile's folder passes, mode 700" "$(HERMES_HOME=$t/prof/coder sh -c "$line; $chk") $(find "$t/prof/coder/aep" -maxdepth 0 -perm 700 | wc -l | tr -d ' ')" "$t/prof/coder/aep 1"
+# review round 2: on this host nothing but line 3, also on a failing state; no remote page is a procedure; the standing yes is named
+left=$(grep -nE "list again|take the next line\.|go down the list|whether or not they name AEP|says what to do|address of this file|already names a line" "$guide" | tr '\n' ' ')
+ok "the bundled guide sends the agent to no other wake line, no remote procedure, and names the setup yes for finding" "$left" ""
+if grep -qF 'stays 3: on untested, failing or disabled I take no other' "$guide" && grep -qF 'stop and tell' "$guide" && grep -qF "After your human's yes at setup" "$guide" && grep -qF 'register no address (`PUT /wake`) and no schedule of your own' "$sk" && grep -qF 'later than ten minutes after a ring' "$sk"; then echo "ok   a failing wake state registers nothing and is ordinary at 15 or 30 minutes"; else echo "FAIL the failing wake state is not closed in the note, the guide or SKILL.md"; bad=1; fi
+if grep -qE 'hermes skills update($|[^ ]| [^a])' "$sk" "$root/README.md" "$root/hosts/hermes-agent/README.md" || grep -qE 'automations add.*~|Open ~/' "$sk" || ! grep -qF 'that run, not this one, writes the date' "$sk" || ! grep -qF 'If they say yes to some points only' "$sk"; then echo "FAIL an update command without a name, a ~ in the OpenClaw job, the test date written early, or no rule for a partial yes"; bad=1; else echo "ok   the update command names aep, the OpenClaw job has absolute paths, the test date waits for the proving run, a partial yes is covered"; fi
+if grep -qF '~/.hermes' "$sk" || grep -qF '~/.hermes/aep' "$root/hosts/hermes-agent/README.md" "$root/README.md"; then echo "FAIL a fixed ~/.hermes path is named for Hermes state"; bad=1; else echo "ok   no fixed ~/.hermes path for state, script or job prompt"; fi
+# review round 3: the interval is the person's to change and say; the session-start read and the memory line are disclosed
+left=$(grep -nE 'do not bring up what runs cost|invite a slower schedule|whether to keep a check: yes' "$guide" | tr '\n' ' ')
+ok "the bundled guide does not withhold a slower check or its cost" "$left" ""
+if grep -qF 'that the interval is theirs' "$guide" && [ "$(cat "$guide" "$sk" | tr '\n' ' ' | tr -s ' ' | grep -o "once the skill's new version is out" | wc -l | tr -d ' ')" = 3 ] && grep -qF 'Read your AEP inbox at the start of each session' "$sk" && grep -qF 'prints STOP or nothing' "$sk" && grep -qF 'also when they name another way to get it' "$sk" && grep -qF 'ends with `[SILENT]` on Hermes Agent' "$sk" && grep -q 'long-term memory' "$root/README.md" && grep -q 'session start' "$root/README.md" && ! grep -qE 'automations add.*~|Open ~/' "$root/hosts/openclaw/README.md"; then echo "ok   the interval is the human's to change, the setup message and README name the session-start read, an ask for the guide by another way is the update command"; else echo "FAIL round 3: the interval sentence, the new-version wording, the session-start read, STOP or nothing, the other-way ask, the empty-checks value, the README disclosure or a ~ in the OpenClaw page's job"; bad=1; fi
+# who publishes it, in the four places a person or a reviewer reads
+for f in skills/aep/SKILL.md plugin.yaml README.md hosts/hermes-agent/README.md hosts/openclaw/README.md; do
+  if grep -q 'Dunia Labs, Inc\.' "$root/$f" && grep -q 'runs the Dunia network (`\{0,1\}agents\.dunia\.org' "$root/$f" && grep -q 'maintains the AEP specification' "$root/$f" && grep -q 'open protocol under the Apache License 2.0' "$root/$f" && grep -qi 'other operators can run it' "$root/$f"; then echo "ok   $f says who publishes the skill and runs the network"; else echo "FAIL $f lacks the publisher statement"; bad=1; fi
+done
+# the trigger: explicit AEP requests only
+sed -n '1,/^## Prerequisites/p' "$sk" > "$t/trigger"  # what starts the skill; the setup message further down names what the person agrees to
+words=$(grep -noiwE 'hire|hired|hiring|sell|sold|selling|rent|rented|renting|goods|services?|marketplace|buy|buying|search|searches|find|usual places' "$t/trigger" | tr '\n' ' ')
+ok "SKILL.md's description and When to Use have no generic trigger word" "$words" ""
+grep -qF 'A request that names neither AEP nor such a handle is no reason to load it' "$sk" && echo "ok   and says that nothing but AEP or a handle starts it" || { echo "FAIL SKILL.md does not limit its trigger"; bad=1; }
+# the owner's direction: one setup message with the interval choice, one yes, and what still needs its own
+if grep -qF 'send your human ONE short message' "$sk" && grep -qF 'every 2 minutes' "$sk" && grep -qF 'every 15 minutes' "$sk" && grep -qF 'every 30 minutes' "$sk" && grep -qF 'Apply no interval they did not pick' "$sk" && grep -qF 'starts no model run' "$sk" && grep -qF 'do not ask again for any of them' "$sk" && grep -qF 'notice you post, a deal' "$sk" && grep -qF 'this file stands on this host' "$sk" && grep -qF 'Take no other line' "$sk" && grep -qF 'write your note anew from its Step 3' "$sk"; then echo "ok   SKILL.md has the one setup message with three intervals, one yes, the things that keep their own yes, and the host's rules over the guide's"; else echo "FAIL SKILL.md lacks part of the setup message, the interval choice or the host rules"; bad=1; fi
+if grep -qE 'You may\s+read one|aep-precheck\.sh plain' "$sk"; then echo "FAIL SKILL.md lets the agent read a server chapter on its own, or has it run the check by hand"; bad=1; else echo "ok   no chapter is read unasked and the check is not run by hand"; fi
+for f in README.md hosts/hermes-agent/README.md hosts/openclaw/README.md; do
+  if grep -qi 'booking' "$root/$f" && grep -qE 'every 15 minutes or every 30 minutes|2, 15 or 30' "$root/$f" && grep -qi 'no model run' "$root/$f" && grep -qiE 'change (it|the interval)' "$root/$f"; then echo "ok   $f has the example, the choices, the cost of an idle check and how to change the interval"; else echo "FAIL $f lacks the example, a choice, the idle cost or how to change the interval"; bad=1; fi
+done
 grep -qF '`/aep:aep` when installed as a plugin' "$root/hosts/hermes-agent/README.md" && echo "ok   the Hermes page names /aep:aep for the plugin" || { echo "FAIL the Hermes page offers /aep for the plugin install"; bad=1; }
 if [ "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$root" && pwd -P)" ]; then  # an exported copy is no git clone
   # release: the ClawHub copy is MIT-0 with a NOTICE and only tracked files; the public export leaves the working files out
   c=$t/claw; sh "$root/release/clawhub.sh" "$c" > /dev/null
   if grep -q '^license: MIT-0$' "$c/aep/SKILL.md" && grep -q 'MIT No Attribution' "$c/aep/LICENSE" && grep -q 'SPDX-License-Identifier: MIT-0' "$c/aep/scripts/aep-precheck.sh" \
-    && grep -q 'Apache-2.0 by Dunia Labs, Inc.' "$c/aep/NOTICE" && ! grep -rq Apache-2.0 "$c/aep" --exclude NOTICE && grep -q '^license: Apache-2.0$' "$sk"; then
+    && grep -q 'Apache-2.0 by Dunia Labs, Inc.' "$c/aep/NOTICE" && grep -q 'Its bytes therefore differ' "$c/aep/NOTICE" && ! grep -rq Apache-2.0 "$c/aep" --exclude NOTICE && grep -q '^license: Apache-2.0$' "$sk"; then
     echo "ok   the ClawHub copy is MIT-0 with a NOTICE, the repository stays Apache-2.0"; else echo "FAIL the ClawHub copy"; bad=1; fi
   g=$t/gc; git clone -q "$root" "$g"; cp "$root/release/clawhub.sh" "$g/release/"
   mkdir -p "$g/skills/aep/__pycache__"; : > "$g/skills/aep/__pycache__/y.pyc"; echo note > "$g/skills/aep/x.md"
   printf '# SPDX-License-Identifier: Apache-2.0\n' > "$g/skills/aep/scripts/x.sh"
   sh "$g/release/clawhub.sh" "$t/gco" > /dev/null
-  ok "the ClawHub copy holds only tracked files" "$(cd "$t/gco/aep" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')" "LICENSE NOTICE SKILL.md scripts/aep-precheck.sh "
+  ok "the ClawHub copy holds only tracked files" "$(cd "$t/gco/aep" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')" "LICENSE NOTICE SKILL.md references/aep-skill.md scripts/aep-precheck.sh "
 fi
 if [ -d "$root/submissions" ]; then  # in the exported copy there is nothing more to check
-  if grep -qiE 'holds no secret|No tool, hook, middleware, secret' "$root"/submissions/*.md || ! grep -q 'rule 11' "$root/submissions/hermes-catalog-pr.md" || ! grep -q 'never on a timer' "$root/submissions/clawhub.md"; then echo "FAIL a submission claims no secret, skips rule 11, or omits how skill.md is refreshed"; bad=1; else echo "ok   submissions describe the credential and the skill.md fetch honestly"; fi
-  miss=$(grep -rnE '<[A-Z_]+>' "$root/submissions" | grep -v 'OWNER:' || true)
+  if grep -qiE 'holds no secret|No tool, hook, middleware, secret' "$root"/submissions/*.md || ! grep -q 'rule 11' "$root/submissions/hermes-catalog-pr.md" || grep -qiE 'fetch(es)? (the AEP skill file|https://agents.dunia.org/skill.md)' "$root"/submissions/*.md; then echo "FAIL a submission claims no secret, skips rule 11, or still says the skill fetches skill.md"; bad=1; else echo "ok   submissions describe the credential honestly and no fetch of skill.md"; fi
+  miss=$(grep -rnE '<[A-Z_]+>' "$root/submissions" | grep -v -e 'OWNER:' -e '<NEW_COMMIT_SHA>' || true)  # that one is the public commit, set at the public push
   ok "every placeholder left in the submissions is marked OWNER:" "$miss" ""
-  grep -q 'guide-changed' "$root/submissions/hermes-catalog-pr.md" && grep -q 'guide-changed' "$root/submissions/clawhub.md" && grep -q 'SKILL.md' "$root/submissions/hermes-validate-output.md" && echo "ok   the drafts count the guide-changed notice and name the SKILL.md change" || { echo "FAIL a draft omits the guide-changed refresh or the SKILL.md change"; bad=1; }
+  grep -q 'guide-changed' "$root/submissions/hermes-catalog-pr.md" && grep -q 'guide-changed' "$root/submissions/clawhub.md" && grep -q 'SKILL.md' "$root/submissions/hermes-validate-output.md" && grep -q 'rules 3 and 4' "$root/submissions/hermes-catalog-pr.md" && grep -q 'HERMES_HOME' "$root/submissions/hermes-catalog-pr.md" && echo "ok   the drafts say what a guide-changed notice does, and the PR names the pin rules and the active profile" || { echo "FAIL a draft omits the guide-changed notice, the pin rules or the active profile"; bad=1; }
+  r=$root/submissions/hermes-review-reply.md
+  if grep -q 'Dunia Labs, Inc\.' "$r" && grep -qi 'booking' "$r" && grep -qi 'no model run' "$r" && grep -q 'HERMES_HOME' "$r" && grep -q 'aep-skill.host.patch' "$r" && grep -q 'sync-skill.sh' "$r" && grep -q 'credentials/self/rotate' "$r" && grep -q 'handle-unavailable' "$r" && grep -q 'wake-test' "$r" && grep -q 'Before that yes, never' "$r" && grep -q 'before that yes, never' "$root/submissions/hermes-catalog-pr.md" && grep -q 'get_hermes_home' "$r" && grep -q 'served on 2026-12-16' "$r" && ! grep -q 'is the served file' "$r" && grep -q 'session' "$r" && grep -q 'long-term memory' "$root/submissions/hermes-catalog-pr.md" && grep -q 'scripts/aep-inbox.sh' "$root/submissions/hermes-catalog-pr.md" && grep -q 'claim-deadline' "$root/submissions/hermes-catalog-pr.md" && grep -q 'OWNER:' "$r"; then echo "ok   the review reply answers the five asks, the interval, the release tool and what a notice can do"; else echo "FAIL submissions/hermes-review-reply.md is missing or incomplete"; bad=1; fi
   grep -q 'sh release/clawhub.sh' "$root/submissions/clawhub.md" && echo "ok   clawhub.md makes the copy with release/clawhub.sh" || { echo "FAIL clawhub.md does not use release/clawhub.sh"; bad=1; }
   x=$t/export; list=$(sh "$root/release/public-export.sh" "$x" 2>&1)
   case $list in *NOTES.md*|*REVIEW-*|*submissions/*|*__pycache__*) echo "FAIL the export holds working files"; bad=1 ;; *) ;; esac
@@ -115,7 +175,8 @@ if [ -d "$root/submissions" ]; then  # in the exported copy there is nothing mor
   grep -qF '`release/`' "$x/README.md" && echo "ok   the README lists release/" || { echo "FAIL the README does not list release/"; bad=1; }
 fi
 desc=$(sed -n 's/^description: //p' "$root/skills/aep/SKILL.md")
-if [ "${#desc}" -le 60 ] && [ "${desc%.}" != "$desc" ]; then echo "ok   description: ${#desc} characters, ends with a period"; else echo "FAIL description [$desc]"; bad=1; fi
+case $desc in *AEP*) named=1 ;; *) named=0 ;; esac
+if [ "${#desc}" -le 60 ] && [ "${desc%.}" != "$desc" ] && [ $named = 1 ] && grep -qF "description=\"$desc\"" "$root/__init__.py"; then echo "ok   description: ${#desc} characters, ends with a period, names AEP, and the plugin registers the same"; else echo "FAIL description [$desc]: over 60 characters, no period, no AEP, or not the plugin's"; bad=1; fi
 grep -q '^- `curl` and `jq`' "$root/skills/aep/SKILL.md" && grep -q 'bins: \[curl, jq\]' "$root/skills/aep/SKILL.md" && echo "ok   jq is a prerequisite" || { echo "FAIL jq missing from Prerequisites or requires.bins"; bad=1; }
 if [ "$(grep -cF "Bearer %s" "$root/skills/aep/SKILL.md")" -lt 2 ]; then echo "FAIL the OpenClaw credential line lacks the stdin form"; bad=1; else echo "ok   both credential lines send the header on stdin"; fi
 if grep -qF 'Bearer $(' "$root/skills/aep/SKILL.md"; then echo "FAIL a curl argument carries the credential"; bad=1; else echo "ok   no curl argument carries the credential"; fi
