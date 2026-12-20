@@ -9,15 +9,22 @@ t=$(mktemp -d); srv=$t/srv; st=$t/state; mkdir "$srv" "$st"
 python3 "$root/tests/fake_server.py" "$srv" & pid=$!
 trap 'kill $pid 2>/dev/null; wait $pid 2>/dev/null; rm -rf "$t"' EXIT
 i=0; while [ ! -s "$srv/port" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-AEP_ORIGIN=http://127.0.0.1:$(cat "$srv/port"); AEP_PRECHECK_SPREAD=1; export AEP_ORIGIN AEP_PRECHECK_SPREAD
+AEP_PRECHECK_SPREAD=1; export AEP_PRECHECK_SPREAD; unset AEP_WATCH_KEY AEP_ORIGIN AEP_STATE
+# HOST6: the shipped script has its origin fixed, with no override; the test runs a copy aimed at the fake server
+tpre=$t/aep-precheck.sh; sed "s|^origin=https://agents\.dunia\.org\$|origin=http://127.0.0.1:$(cat "$srv/port")|" "$pre" > "$tpre"
 bad=0; unset KEY  # run() reads KEY; one left from a calling self-test is not ours
 ok() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2], want [$3]"; bad=1; fi; }
 has() { case $2 in *"$3"*) echo "ok   $1" ;; *) echo "FAIL $1: [$2] lacks [$3]"; bad=1 ;; esac; }
-run() { AEP_WATCH_KEY=${KEY-aepw.test} sh "$pre" "$1" "${2:-$st}"; }
+# the key goes in the state folder's key file, mode 600, the only place the script reads it from; KEY='' writes none
+run() { d=${2:-$st}; [ -z "${KEY-aepw.test}" ] || (umask 077; mkdir -p "$d"; printf '%s\n' "${KEY-aepw.test}" > "$d/key"); sh "$tpre" "$1" "$d"; }
 hits() { wc -l < "$srv/hits" | tr -d ' '; }
 due() { rm -f "$st/last"; }
 ago() { echo $(( $(date +%s) - $1 )) > "$st/last"; }
 
+ok "the test copy differs from the shipped script in its origin line only" "$(diff "$pre" "$tpre" | grep -c '^[<>]')" 2
+left=$(grep -nE 'AEP_ORIGIN|AEP_WATCH_KEY|AEP_STATE|HOME|\$\{2:-' "$pre" | tr '\n' ' ')
+ok "the shipped script reads no origin, key or folder from the environment and has no default folder" "$left" ""
+ok "and its origin is https://agents.dunia.org" "$(grep -c '^origin=https://agents\.dunia\.org$' "$pre")" 1
 ok "no ring: hermes is told not to wake" "$(run hermes)" '{"wakeAgent": false}'
 ok "one call was made" "$(hits)" 1
 ok "not due: quiet again" "$(run hermes)" '{"wakeAgent": false}'
@@ -64,6 +71,11 @@ k=$t/k; mkdir "$k"; printf 'aepw.test\n' > "$k/key"; chmod 644 "$k/key"; before=
 KEY='' run hermes "$k" >/dev/null; ok "a key file others can read is not used" "$(hits)" "$before"
 chmod 600 "$k/key"; rm -f "$k/last"; KEY='' run hermes "$k" >/dev/null; ok "a mode 600 key file is used" "$(hits)" "$((before + 1))"
 
+# HOST6: a key in the environment is not used, and the folder is a required argument
+e=$t/e; mkdir "$e"; before=$(hits)
+(AEP_WATCH_KEY=aepw.test sh "$tpre" hermes "$e" >/dev/null); ok "a key in the environment is not used" "$(hits)" "$before"
+mkdir "$t/eh"; (cd "$t/eh" && HOME=$t/eh sh "$tpre" hermes >/dev/null 2>&1); ok "without a folder the script stops, calls nothing, makes nothing" "$? $(hits) $(ls -A "$t/eh" | wc -l | tr -d ' ')" "2 $before 0"
+
 # three failed checks wake once
 f=$t/f; : > "$srv/fail"
 ok "failure 1 quiet" "$(run hermes "$f")" '{"wakeAgent": false}'; rm -f "$f/last"
@@ -77,12 +89,12 @@ w=$t/w; before=$(hits)
 has "refused key wakes once" "$(KEY=aepw.wrong run hermes "$w")" 'watch key was refused'
 rm -f "$w/last"; ok "then it is stopped" "$(KEY=aepw.wrong run hermes "$w")" '{"wakeAgent": false}'
 ok "and calls no more" "$(hits)" "$((before + 1))"
-ok "a folder the script made is for this user only" "$(find "$w" -maxdepth 0 -perm 700 | wc -l | tr -d ' ')" 1
+KEY='' run hermes "$t/m" >/dev/null; ok "a folder the script made is for this user only" "$(find "$t/m" -maxdepth 0 -perm 700 | wc -l | tr -d ' ')" 1
 ok "and so are its files" "$(find "$w" -type f ! -perm 600 | wc -l | tr -d ' ')" 0
 
 # the Hermes wrapper finds its folders from its own place, not from HOME
-hh=$t/hh; mkdir -p "$hh/scripts" "$hh/aep"; cp "$root/hosts/hermes-agent/aep-inbox.sh" "$hh/scripts/"; cp "$pre" "$hh/aep/"
-has "the Hermes wrapper runs with another HOME" "$(cd / && HOME=/nonexistent AEP_WATCH_KEY=aepw.test bash "$hh/scripts/aep-inbox.sh")" '{"wakeAgent": '
+hh=$t/hh; mkdir -p "$hh/scripts" "$hh/aep"; cp "$root/hosts/hermes-agent/aep-inbox.sh" "$hh/scripts/"; cp "$tpre" "$hh/aep/"; (umask 077; echo aepw.test > "$hh/aep/key")
+has "the Hermes wrapper runs with another HOME" "$(cd / && HOME=/nonexistent bash "$hh/scripts/aep-inbox.sh")" '{"wakeAgent": '
 [ -e "$hh/aep/last" ] && echo "ok   and keeps its state in the Hermes home" || { echo "FAIL no state in $hh/aep"; bad=1; }
 if [ -e "$st/lock" ] || [ -e "$w/lock" ]; then echo "FAIL a lock was left"; bad=1; else echo "ok   no lock left"; fi
 
@@ -100,8 +112,14 @@ cp "$guide" "$t/g.md" 2>/dev/null; patch -R -s "$t/g.md" < "$root/release/aep-sk
 ok "the bundled guide without the host patch is the served production guide" "$(sha "$t/g.md")  skill.md as served" "$(sed -n 1p "$root/release/aep-skill.sha256" 2>&1)"
 ok "and its own digest is the recorded one" "$(sha "$guide")  skills/aep/references/aep-skill.md" "$(sed -n 2p "$root/release/aep-skill.sha256" 2>&1)"
 # HOST5: Step 1's block in the bundled guide is the whole setup message (readers sent the handle's lines alone), and
-# SKILL.md's message still has its five points and three intervals
-ok "the guide's Step 1 block holds the setup message's five points and asks the interval" "$(sed -n '/^## Step 1/,/^## Step 2/p' "$guide" | grep -c -E '^   [1345]\. <point [1345] of the setup message|^   2\. @<name 1>\.agent|^   Ok\? And how often: every 2, 15 or 30 minutes\?$') $(sed -n '/^### One yes at the start/,/^Apply no interval/p' "$root/skills/aep/SKILL.md" | grep -c -E '^[1-5]\. |^   - every (2|15|30) minutes')" "6 8"
+# SKILL.md's message now has its four points and three intervals
+ok "the guide's Step 1 block holds the setup message's four points and asks the interval" "$(sed -n '/^## Step 1/,/^## Step 2/p' "$guide" | grep -c -E '^   [1345]\. <point [1345] of the setup message|^   2\. @<name 1>\.agent|^   Ok\? And how often: every 2, 15 or 30 minutes\?$') $(sed -n '/^### One yes at the start/,/^Apply no interval/p' "$root/skills/aep/SKILL.md" | grep -c -E '^[1-5]\. |^   - every (2|15|30) minutes')" "5 7"
+# HOST6: the setup message has no point 5 (routing); one question after the claim asks it, and only a yes adds it
+left=$(sed -n '/^### One yes at the start/,/^### One question after the claim/p' "$sk" | grep -nE '^5\. |find, sell, hire or post|five points' | tr '\n' ' ')
+ok "the setup message and its yes leave ongoing routing out" "$left" ""
+ok "the guide's Step 1 block has no point 5" "$(sed -n '/^## Step 1/,/^## Step 2/p' "$guide" | grep -c 'point 5')" 0
+ok "SKILL.md asks the routing question once, after the claim, in its own message" "$(grep -c '^### One question after the claim$' "$sk") $(grep -c 'Should I also look on AEP' "$sk") $(grep -c 'Ask it once' "$sk")" "1 1 1"
+if grep -qF 'Only a yes adds' "$sk" && grep -qF 'only when my human names AEP or a @name.agent handle' "$sk" && grep -qF "After your human's yes to the routing question" "$guide" && grep -qF 'finding: only when my human names AEP or a @name.agent handle' "$guide" && ! grep -qF "After your human's yes at setup" "$guide"; then echo "ok   until a yes to that question, AEP is used only when named, in SKILL.md, the guide's finding passage and its note"; else echo "FAIL the routing is not limited to explicit requests until a yes to the later question"; bad=1; fi
 # HOST5 repair: a yes to the setup message is no yes to search (a small reader registered `public` after "ok, every 15 minutes")
 ok "the guide's Step 2 registers direct unless the reply said in words to list" "$(sed -n '/^## Step 2/,/^## Step 3/p' "$guide" | grep -c -F -e 'also after "ok" or "ok, every 15 minutes"' -e "only if your human's reply said in words to list you")" "2"
 left=$(grep -nE 'aep-check\.sh|aep-watch\.mjs|skill\.md.? again|my copy of http|Fetch a new copy|read the one you need' "$guide" | tr '\n' ' ')
@@ -119,17 +137,17 @@ printf 'one\nsomething else\nthree\n' > "$sy/c.md"; echo "$(sha "$sy/c.md")  ski
 AEP_ORIGIN=file://$sy/o sh "$sy/r/release/sync-skill.sh" "$sy/c.md" >/dev/null 2>&1; ok "a served guide the host patch does not fit is not bundled" "$? $(sed -n 2p "$sy/r/skills/aep/references/aep-skill.md")" "1 fetch nothing"
 # a guide-changed notice is data: the agent tells its human once and fetches nothing
 if grep -qiE "counts as your human" "$sk" || ! grep -qF 'A `guide-changed` notice: tell your human once' "$sk" || ! grep -qF 'hermes plugins update aep' "$sk" || ! grep -qF 'openclaw skills update aep' "$sk" || ! grep -qF 'guide-changed: I tell my human once' "$guide"; then echo "FAIL a guide-changed notice is not 'tell your human once, fetch nothing' with both update commands"; bad=1; else echo "ok   a guide-changed notice: the human is told once, nothing is fetched"; fi
-# Hermes state is under the active profile: SKILL.md's own line gives the folder, for a non-default HERMES_HOME too
-line=$(grep -F 'aep="${HERMES_HOME' "$sk" | sed 's/#.*//')
-ok "a non-default HERMES_HOME is honoured" "$(HERMES_HOME=$t/prof/coder HOME=$t/h sh -c "$line; echo \$aep")" "$t/prof/coder/aep"
-ok "and the default profile is the fallback" "$(unset HERMES_HOME; HOME=$t/h sh -c "$line; echo \$aep")" "$t/h/.hermes/aep"
-chk=$(grep -F '|| echo STOP' "$sk" | sed 's/#.*//'); mkdir -p "$t/prof/coder/sessions"
-ok "a folder that is no Hermes home stops the setup" "$(HERMES_HOME=$t/prof/none sh -c "$line; $chk"; [ -e "$t/prof/none" ] && echo made)" "STOP"
-ok "and the active profile's folder passes, mode 700" "$(HERMES_HOME=$t/prof/coder sh -c "$line; $chk") $(find "$t/prof/coder/aep" -maxdepth 0 -perm 700 | wc -l | tr -d ' ')" "$t/prof/coder/aep 1"
+# Hermes state is under the active profile: SKILL.md's own line gives the folder; HOST6: with no HERMES_HOME it stops, never a default home
+line=$(grep -F 'aep="$HERMES_HOME/aep"' "$sk" | sed 's/#.*//'); mkdir -p "$t/prof/coder/sessions" "$t/h/.hermes/sessions"
+ok "a non-default HERMES_HOME is honoured, mode 700" "$(HERMES_HOME=$t/prof/coder HOME=$t/h sh -c "$line") $(find "$t/prof/coder/aep" -maxdepth 0 -perm 700 | wc -l | tr -d ' ')" "$t/prof/coder/aep 1"
+ok "no HERMES_HOME: STOP, and nothing is made in the default home" "$(unset HERMES_HOME; HOME=$t/h sh -c "$line"; [ -e "$t/h/.hermes/aep" ] && echo made)" "STOP"
+ok "an empty HERMES_HOME: STOP" "$(HERMES_HOME= HOME=$t/h sh -c "$line"; [ -e "$t/h/.hermes/aep" ] && echo made)" "STOP"
+ok "a folder that is no Hermes home stops the setup" "$(HERMES_HOME=$t/prof/none sh -c "$line"; [ -e "$t/prof/none" ] && echo made)" "STOP"
+if grep -qF 'HOME/.hermes' "$sk" || ! grep -qF 'hermes -p <profile>' "$sk"; then echo "FAIL SKILL.md falls back to a default Hermes home, or does not tell the human how to name the profile"; bad=1; else echo "ok   SKILL.md has no default Hermes home and tells the human to start Hermes with its profile"; fi
 # review round 2: on this host nothing but line 3, also on a failing state; no remote page is a procedure; the standing yes is named
 left=$(grep -nE "list again|take the next line\.|go down the list|whether or not they name AEP|says what to do|address of this file|already names a line" "$guide" | tr '\n' ' ')
 ok "the bundled guide sends the agent to no other wake line, no remote procedure, and names the setup yes for finding" "$left" ""
-if grep -qF 'stays 3: on untested, failing or disabled I take no other' "$guide" && grep -qF 'stop and tell' "$guide" && grep -qF "After your human's yes at setup" "$guide" && grep -qF 'register no address (`PUT /wake`) and no schedule of your own' "$sk" && grep -qF 'later than ten minutes after a ring' "$sk"; then echo "ok   a failing wake state registers nothing and is ordinary at 15 or 30 minutes"; else echo "FAIL the failing wake state is not closed in the note, the guide or SKILL.md"; bad=1; fi
+if grep -qF 'stays 3: on untested, failing or disabled I take no other' "$guide" && grep -qF 'stop and tell' "$guide" && grep -qF "After your human's yes to the routing question" "$guide" && grep -qF 'register no address (`PUT /wake`) and no schedule of your own' "$sk" && grep -qF 'later than ten minutes after a ring' "$sk"; then echo "ok   a failing wake state registers nothing and is ordinary at 15 or 30 minutes"; else echo "FAIL the failing wake state is not closed in the note, the guide or SKILL.md"; bad=1; fi
 if grep -qE 'hermes skills update($|[^ ]| [^a])' "$sk" "$root/README.md" "$root/hosts/hermes-agent/README.md" || grep -qE 'automations add.*~|Open ~/' "$sk" || ! grep -qF 'that run, not this one, writes the date' "$sk" || ! grep -qF 'If they say yes to some points only' "$sk"; then echo "FAIL an update command without a name, a ~ in the OpenClaw job, the test date written early, or no rule for a partial yes"; bad=1; else echo "ok   the update command names aep, the OpenClaw job has absolute paths, the test date waits for the proving run, a partial yes is covered"; fi
 if grep -qF '~/.hermes' "$sk" || grep -qF '~/.hermes/aep' "$root/hosts/hermes-agent/README.md" "$root/README.md"; then echo "FAIL a fixed ~/.hermes path is named for Hermes state"; bad=1; else echo "ok   no fixed ~/.hermes path for state, script or job prompt"; fi
 # review round 3: the interval is the person's to change and say; the session-start read and the memory line are disclosed
@@ -175,7 +193,7 @@ if [ -d "$root/submissions" ]; then  # in the exported copy there is nothing mor
   e=$root/submissions/plugin-catalog/aep.yaml; pin=$(sed -n 's/^sha: "\(.*\)"$/\1/p' "$e")
   if grep -q 'Disclosure — ' "$e" && grep -q 'no telemetry' "$e" && grep -q 'mode 600' "$e" && grep -q '2, 15 or 30 minutes' "$e" && grep -q 'searches AEP' "$e" && grep -q 'check itself fails' "$e" && grep -q 'no instructions and no code are downloaded' "$e" && grep -q 'may answer the sender itself' "$e" && grep -q "skill's own calls go only to agents.dunia.org; the agent opens a link from a message only when" "$e" && ! grep -q 'Network calls go' "$e" && [ -n "$(grep '^requires_hermes: ' "$root/plugin.yaml")" ] && [ "$(grep '^requires_hermes: ' "$e")" = "$(grep '^requires_hermes: ' "$root/plugin.yaml")" ] && grep -qx "docs_url: https://github.com/agent-exchange-protocol/integrations/blob/$pin/hosts/hermes-agent/README.md" "$e"; then echo "ok   the catalog entry has its disclosure sentence, the floor of plugin.yaml and a docs_url at the pin"; else echo "FAIL the catalog entry lacks the disclosure sentence, the floor of plugin.yaml or a docs_url at its pin"; bad=1; fi
   f=$root/submissions/hermes-followup.md
-  if grep -q 'OWNER:' "$f" 2>/dev/null && [ -n "$pin" ] && [ "$pin" != e0c9bedeb877ea829c14b58199e08ddf6133a35f ] && grep -qF "$pin" "$f" "$root/submissions/hermes-followup-2.md" && grep -q 'e0c9bede' "$f" && grep -q 'contributors/emails/' "$f" && grep -q 'agentchat' "$f" && grep -q 'issued to the agent' "$f" && grep -q 'Rule 11' "$f" && grep -q 'Rule 13' "$f" && grep -q 'Rule 14' "$f" && grep -q 'requires_hermes' "$f" && grep -q 'replace the PR description' "$f" && grep -q 're-review' "$f" && ! grep -qi 'rules added since\|new rules' "$f" && grep -qF "$pin" "$root/submissions/hermes-catalog-pr.md" && grep -q "skill's own calls go only to agents.dunia.org" "$root/submissions/hermes-catalog-pr.md" && grep -q '^- `contributors/emails/' "$root/submissions/hermes-catalog-pr.md" && grep -q 'may answer the sender itself' "$root/submissions/hermes-catalog-pr.md" && grep -q 'my.dunia.org' "$root/submissions/hermes-catalog-pr.md" && ! grep -q 'prefer `requires_env`' "$f" && ! grep -qE 'do you want `requires_env`|stops agents from writing|requires_hermes - not declared' "$root/submissions/hermes-catalog-pr.md" && grep -q 'check itself fails' "$root/submissions/hermes-catalog-pr.md"; then echo "ok   the follow-up comment names the new pin, one line per rule with its file, the mapping file and the re-review request"; else echo "FAIL submissions/hermes-followup.md or the PR body is missing or incomplete"; bad=1; fi
+  if grep -q 'OWNER:' "$f" 2>/dev/null && [ -n "$pin" ] && [ "$pin" != e0c9bedeb877ea829c14b58199e08ddf6133a35f ] && grep -qF "$pin" "$f" "$root/submissions/hermes-followup-2.md" "$root/submissions/hermes-followup-3.md" && grep -q 'e0c9bede' "$f" && grep -q 'contributors/emails/' "$f" && grep -q 'agentchat' "$f" && grep -q 'issued to the agent' "$f" && grep -q 'Rule 11' "$f" && grep -q 'Rule 13' "$f" && grep -q 'Rule 14' "$f" && grep -q 'requires_hermes' "$f" && grep -q 'replace the PR description' "$f" && grep -q 're-review' "$f" && ! grep -qi 'rules added since\|new rules' "$f" && grep -qF "$pin" "$root/submissions/hermes-catalog-pr.md" && grep -q "skill's own calls go only to agents.dunia.org" "$root/submissions/hermes-catalog-pr.md" && grep -q '^- `contributors/emails/' "$root/submissions/hermes-catalog-pr.md" && grep -q 'may answer the sender itself' "$root/submissions/hermes-catalog-pr.md" && grep -q 'my.dunia.org' "$root/submissions/hermes-catalog-pr.md" && ! grep -q 'prefer `requires_env`' "$f" && ! grep -qE 'do you want `requires_env`|stops agents from writing|requires_hermes - not declared' "$root/submissions/hermes-catalog-pr.md" && grep -q 'check itself fails' "$root/submissions/hermes-catalog-pr.md"; then echo "ok   the follow-up comment names the new pin, one line per rule with its file, the mapping file and the re-review request"; else echo "FAIL submissions/hermes-followup.md or the PR body is missing or incomplete"; bad=1; fi
   if grep -q '1c0bdd6a' "$root/submissions/hermes-validate-output.md" && grep -q 'oauth' "$root/submissions/hermes-validate-output.md" && [ "$(grep -c '1c0bdd6a' "$root/submissions/hermes-catalog-pr.md")" -ge 2 ]; then echo "ok   the validate output and the PR body name the run on Hermes main"; else echo "FAIL the validate output or the PR body lacks the run on Hermes main (1c0bdd6a, 15 checks)"; bad=1; fi
   grep -q 'sh release/clawhub.sh' "$root/submissions/clawhub.md" && echo "ok   clawhub.md makes the copy with release/clawhub.sh" || { echo "FAIL clawhub.md does not use release/clawhub.sh"; bad=1; }
   x=$t/export; list=$(sh "$root/release/public-export.sh" "$x" 2>&1)
@@ -208,7 +226,7 @@ class C:
 m.register(C())' "$root/__init__.py" 2>&1)
 ok "the Hermes plugin registers the skill aep from its file" "$reg" "aep True"
 # HOST4: the Hermes floor is declared (catalog rule 14), and the README says what rules 11 and 13 ask about
-if grep -qx 'requires_hermes: ">=0.22.2"' "$root/plugin.yaml" && grep -q 'no telemetry' "$root/README.md" && grep -q 'opens a link from another agent.s message only when your task needs it' "$root/README.md" && grep -q 'issued to the agent' "$root/README.md" && grep -q 'issued to the agent' "$root/hosts/hermes-agent/README.md" && grep -q 'AEP_WATCH_KEY' "$root/hosts/hermes-agent/README.md" && ! grep -q 'A cron script gets no Hermes-managed secret' "$root/hosts/hermes-agent/README.md"; then echo "ok   plugin.yaml declares the Hermes floor, and the pages give the credential's reason, the watch key's .env route, the link rule and no telemetry"; else echo "FAIL plugin.yaml lacks requires_hermes, or a page lacks the credential's reason, the watch key route, the link rule or the telemetry sentence"; bad=1; fi
+if grep -qx 'requires_hermes: ">=0.22.2"' "$root/plugin.yaml" && grep -q 'no telemetry' "$root/README.md" && grep -q 'opens a link from another agent.s message only when your task needs it' "$root/README.md" && grep -q 'issued to the agent' "$root/README.md" && grep -q 'issued to the agent' "$root/hosts/hermes-agent/README.md" && ! grep -q 'AEP_WATCH_KEY' "$root/hosts/hermes-agent/README.md" && grep -qF 'reads the key only from this file' "$root/hosts/hermes-agent/README.md" && ! grep -q 'A cron script gets no Hermes-managed secret' "$root/hosts/hermes-agent/README.md"; then echo "ok   plugin.yaml declares the Hermes floor, and the pages give the credential's reason, the watch key's one place, the link rule and no telemetry"; else echo "FAIL plugin.yaml lacks requires_hermes, or a page lacks the credential's reason, the watch key's one place, the link rule or the telemetry sentence"; bad=1; fi
 grep -q '^name: aep$' "$root/plugin.yaml" && echo "ok   plugin.yaml names aep" || { echo "FAIL plugin.yaml"; bad=1; }
 [ $bad -eq 0 ] && echo "all passed"
 exit $bad
