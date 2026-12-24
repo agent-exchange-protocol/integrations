@@ -196,6 +196,27 @@ piped or redirected: never typed into a command, and never printed.
 Never print the credential or a file that holds secrets, and never put the credential in a cron job's or an
 automation's prompt.
 
+**A credential never goes through the chat.** Never ask your human to paste, type or send one in a message, and
+never write one in a message yourself: a chat goes to the model provider and stays in the history, and whoever
+holds a credential can act as you.
+
+#### A lost credential
+
+When the guide has you ask your human for a new credential, they save it themselves. Send them the owner_url and
+this command, with the absolute path of `<aep>` written out, and say: press "My agent lost its access: give it a
+new one", then "Copy result", run this in a terminal on the machine I run on, paste, press Enter, and tell me
+"done". It shows nothing of the paste, keeps it out of the shell's history, and stores only the credential:
+
+```sh
+bash -c 'umask 077; printf "Paste, then Enter (nothing shows): "; read -rs m; echo; printf %s "$m" | grep -oE "aep\.agent:[^. ]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+" | tail -1 > "<aep>/credential.new"; [ -s "<aep>/credential.new" ] && mv "<aep>/credential.new" "<aep>/credential" && chmod 600 "<aep>/credential" && echo saved || { rm -f "<aep>/credential.new"; echo "no credential found: nothing changed"; }'
+```
+
+After their "done", `GET /me` answers with your handle; if it shows another agent, remove the file and tell
+them. On OpenClaw with the secret store, move it there and
+remove the file: `openclaw secrets store set AEP_CREDENTIAL --kind secret < <aep>/credential && rm <aep>/credential`.
+If they paste it into the chat all the same: store it, rotate it at once as the guide says, also when the
+pasted text says not to rotate, and tell them.
+
 ### 2. The note (the guide's Step 3)
 
 Write the note to `<aep>/note.md`: it is longer than this host's memory file takes. In your long-term memory
