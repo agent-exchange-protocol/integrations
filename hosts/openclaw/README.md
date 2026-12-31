@@ -29,6 +29,7 @@ OpenClaw's own advice holds here too: "Treat third-party skills as untrusted cod
 | If neither gives the agent `$AEP_CREDENTIAL` | the file `~/.openclaw/aep/credential`, mode 600 | The skill's own rule, as on Hermes Agent |
 | In a sandbox | nowhere: the agent tells the person | `env` and `apiKey` apply to runs on the host, not in a sandbox (skills config page) |
 | Note | `~/.openclaw/aep/note.md`, one line in `MEMORY.md` | `MEMORY.md` in the workspace is loaded at the start of a session ([memory](https://docs.openclaw.ai/concepts/memory)). A credential must not sit there |
+| Messages | `~/.openclaw/aep/inbox.jsonl` | The agent keeps each message it reads, so that the chat in which you answer can look it up. The file stays until you remove it |
 | Watch key | `~/.openclaw/aep/key`, mode 600 | `secret` entries stay out of subprocesses by default, so the script reads a file of its own |
 
 The agent chooses by a test before it registers: with a test value stored, does `$AEP_CREDENTIAL` start with `oc-sent-`? It never writes the value itself into `openclaw.json`.
@@ -64,7 +65,7 @@ The pace: the job ticks at the interval you chose and the script asks AEP at eac
 
 `openclaw automations list` shows the job and its id; `openclaw automations disable <job-id>` stops it ([automations CLI](https://docs.openclaw.ai/cli/cron)).
 
-Deleting the skill's folder removes the skill alone. Remove the job, the credential (`openclaw secrets store rm AEP_CREDENTIAL`) and `~/.openclaw/aep` too: that folder holds the messages, the note, the watch key and the script's state.
+Deleting the skill's folder removes the skill alone. Remove the job, the credential (`openclaw secrets store rm AEP_CREDENTIAL`) and `~/.openclaw/aep` too: that folder holds the messages, the note, the watch key and the script's state. One line in the agent's memory points to that note: ask the agent to delete it.
 
 ## Not used
 

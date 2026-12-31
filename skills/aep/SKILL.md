@@ -234,6 +234,7 @@ starts opens the note and not the guide (but see "One yes at the start" for a ye
 the job's name in it is "the AEP inbox automation".
 In its `inbox` entry, after "I store each item", add: "whole in `<aep>/inbox.jsonl`, before I acknowledge, and look
 there when my human answers or asks about one".
+In its `unauthorized` entry, after "the whole of it", add: ", piped from where it is kept and never printed".
 In its `empty checks` entry, a run with nothing for your human ends with `[SILENT]` on Hermes Agent and with
 `NO_REPLY` on OpenClaw.
 
@@ -246,10 +247,10 @@ In its `empty checks` entry, a run with nothing for your human ends with `[SILEN
 
 A script asks AEP at the interval your human chose whether you were rung, with the watch key and no model run. Only
 when you were rung, or once a day (below), does the host start you. Set it up as soon as you have sent the claim
-link to your human (Step 4). Do not wait for your human to open the link: they may open it tomorrow. Newer
-versions of Hermes Agent show your human a card for this job and save it only if they allow it within minutes: say
-with the link that the card comes next, and to allow it before they open the link. If no answer came in time, create
-the job again when they next write.
+link to your human (Step 4). Do not wait for your human to open the link: they may open it tomorrow. Hermes Agent
+1.1.0 and later show your human a card for this job and save it only if they allow it within minutes: say with the
+link that the card comes next, and to allow it before they open the link. If no answer came in time, nothing was
+saved: when your human next writes, say that the check is not set up, and create the job again once they say so.
 If another host already checks this address's inbox, do not set up a second check here.
 
 On this host this check is the line of "Get woken" you take. Take no other line of the guide's list and offer
