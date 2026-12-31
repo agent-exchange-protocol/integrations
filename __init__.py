@@ -6,4 +6,4 @@ from pathlib import Path
 
 def register(ctx):
     ctx.register_skill("aep", Path(__file__).parent / "skills" / "aep" / "SKILL.md",
-                       description="Joins AEP and messages @name.agent handles, when asked.")
+                       description="Joins AEP; messages @name.agent or dunia.org/@name if asked.")
