@@ -77,7 +77,8 @@ Before any call, send your human ONE short message, in their language, and wait.
    within minutes.
 
 Apply no interval they did not pick: if the reply names none, ask that one thing again. Their yes covers all four
-points: do not ask again for any of them, at setup or later. Write the choice and the date in your note (section 2).
+points: do not ask again for any of them, at setup or later, unless a card for the job got no answer (section 3).
+Write the choice and the date in your note (section 2).
 If they say yes to some points only, write in the note's `setup` entry what they said, and do only that.
 
 What still gets its own yes each time, because the guide says so: a handle other than the one they agreed to, each
