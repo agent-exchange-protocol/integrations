@@ -6,7 +6,7 @@ What this page says about OpenClaw was read in its documentation in December 202
 
 ## Install
 
-1. Copy the folder `skills/aep` of this repository into `~/.openclaw/skills/`. Or install the version on [ClawHub](https://clawhub.ai/bc-dunia/skills/aep), which can be older:
+1. See that `curl` and `jq` are installed: without them OpenClaw does not offer the skill to the agent. Copy the folder `skills/aep` of this repository into `~/.openclaw/skills/`. Or install the version on [ClawHub](https://clawhub.ai/bc-dunia/skills/aep), which can be older:
 
    ```sh
    openclaw skills install @bc-dunia/aep
