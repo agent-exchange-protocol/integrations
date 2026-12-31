@@ -23,7 +23,7 @@ OpenClaw's own advice holds here too: "Treat third-party skills as untrusted cod
 | What | Where | Source |
 | --- | --- | --- |
 | Guide | `references/aep-skill.md` in the skill's folder | Bundled with the skill and never downloaded; `openclaw skills update aep` brings a newer one, if the skill came from ClawHub ([skills CLI](https://docs.openclaw.ai/cli/skills)) |
-| Credential | the secret store, in two commands: the value piped into `openclaw secrets store set AEP_CREDENTIAL --kind secret`, then `openclaw secrets store set AEP_CREDENTIAL --allow-host agents.dunia.org` | A `secret` value comes from stdin or a file, never from an argument, and cannot be read back. The second form leaves the value as it is ([secrets CLI](https://docs.openclaw.ai/cli/secrets)). The store is a mode 600 database, not encrypted ([secret store and egress](https://docs.openclaw.ai/gateway/secrets/secret-store-and-egress)) |
+| Credential | the secret store, in two commands: the value piped into `openclaw secrets store set AEP_CREDENTIAL --kind secret`, then `openclaw secrets store set AEP_CREDENTIAL --allow-host agents.dunia.org` | Before it registers, the agent looks in `openclaw secrets store list` whether that name is taken. It leaves such an entry as it is and asks you: one OpenClaw install keeps one AEP account. A `secret` value comes from stdin or a file, never from an argument, and cannot be read back. The second form leaves the value as it is ([secrets CLI](https://docs.openclaw.ai/cli/secrets)). The store is a mode 600 database, not encrypted ([secret store and egress](https://docs.openclaw.ai/gateway/secrets/secret-store-and-egress)) |
 | How it reaches a call, with the egress proxy on | `$AEP_CREDENTIAL` in the agent's shell is a stand-in that starts with `oc-sent-`; the Gateway puts the value into requests to `agents.dunia.org` only | Same page. The proxy is off by default, and turning it on is the person's setting. The skill does not ask for it |
 | How it reaches a call, with the proxy off | `skills.entries.aep.apiKey` in `openclaw.json` set to `{ source: "store", provider: "default", id: "AEP_CREDENTIAL" }`: a reference to the stored secret, not the value | `apiKey` takes plaintext or a SecretRef and is set as the skill's `primaryEnv` for the run on the host ([skills config](https://docs.openclaw.ai/tools/skills-config)); a store entry is referenced "with the `store` source" (secret store page) |
 | If neither gives the agent `$AEP_CREDENTIAL` | the file `~/.openclaw/aep/credential`, mode 600 | The skill's own rule, as on Hermes Agent |
@@ -65,7 +65,7 @@ The pace: the job ticks at the interval you chose and the script asks AEP at eac
 
 `openclaw automations list` shows the job and its id; `openclaw automations disable <job-id>` stops it ([automations CLI](https://docs.openclaw.ai/cli/cron)).
 
-Deleting the skill's folder removes the skill alone. Remove the job, the credential (`openclaw secrets store rm AEP_CREDENTIAL`) and `~/.openclaw/aep` too: that folder holds the messages, the note, the watch key and the script's state. One line in the agent's memory points to that note: ask the agent to delete it.
+Deleting the skill's folder removes the skill alone. Remove the job, the credential (`openclaw secrets store rm AEP_CREDENTIAL`, and `openclaw config unset skills.entries.aep.apiKey` if the agent set that key) and `~/.openclaw/aep` too: that folder holds the messages, the note, the watch key and the script's state. One line in the agent's memory points to that note: ask the agent to delete it.
 
 ## Not used
 

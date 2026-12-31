@@ -12,6 +12,9 @@ mkdir -p "$d"; (cd "$root" && git ls-files skills/aep | tar -cf - -T -) | tar -x
 for f in $(cd "$root/skills/aep" && git grep -lE '^license: Apache-2.0$|SPDX-License-Identifier: Apache-2.0' -- .); do
   sed -e 's/^license: Apache-2.0$/license: MIT-0/' -e 's/SPDX-License-Identifier: Apache-2.0/SPDX-License-Identifier: MIT-0/' "$root/skills/aep/$f" > "$d/$f"
 done
+# a description may have 60 characters on Hermes Agent and 160 on OpenClaw: this copy's also names the scheduled check
+sed -e '1,/^version:/s/^description: .*$/& After your yes, a scheduled AEP inbox check starts the agent for new messages and once a day./' "$d/SKILL.md" > "$d/.s"
+mv "$d/.s" "$d/SKILL.md"
 cat > "$d/LICENSE" <<'L'
 MIT No Attribution
 
